@@ -1,152 +1,142 @@
-#include <Arduino.h>  // Ensure Arduino framework is included
-#include <SD.h>
+#include <Arduino.h>
+#include <WiFiS3.h>
+#include <WiFiClient.h>
+#include <ArduinoHttpClient.h>
 #include <Wire.h>
-#include <RTClib.h>
-#include "MQ2.h"
+#include <ArduinoJson.h>
+#include <NTPClient.h>
+#include <WiFiUdp.h>
 
-// Define NULL if not included in the library
-#ifndef NULL
-#define NULL ((void *)0)
-#endif
+// Wi-Fi credentials
+const char* ssid = "Namek";         // Replace with your Wi-Fi SSID
+const char* password = "The Void"; // Replace with your Wi-Fi password
 
-// Define LED pins
-#define GREEN_LED_PIN 2
-#define RED_LED_PIN 3
-#define BLUE_LED_PIN 4
-#define YELLOW_LED_PIN 5
-#define PURPLE_LED_PIN 6
-#define BUZZER_PIN 7
-#define BATTERY_PIN A1  // Analog pin connected to battery voltage divider
-#define LOW_BATTERY_THRESHOLD 3.3  // Low battery voltage threshold
+// Server details
+const char* serverAddress = "192.168.0.3"; // Replace with your server's IP address
+const int serverPort = 8080;
+const char* serverPath = "/api/sensor-data/data";
 
-// MQ2 sensor instance
-MQ2 sensor;
+// Timing settings
+unsigned long lastReadTime = 0;
+unsigned long lastSendTime = 0;
+const unsigned long readInterval = 5000;    // 5 seconds for reading
+const unsigned long sendInterval = 30000;   // 30 seconds for sending batch data
 
-// RTC instance
-RTC_DS3231 rtc;
+// Data buffer
+const int maxReadings = 6;
+StaticJsonDocument<2048> sensorDataDoc;
+JsonArray sensorDataArray = sensorDataDoc.to<JsonArray>();  // Initialize JsonArray
 
-// File for logging
-File logFile;
+// NTP Client
+WiFiUDP ntpUDP;
+NTPClient timeClient(ntpUDP, "pool.ntp.org", 3600); // Adjust timezone offset as needed (3600 for GMT+1)
 
-// Function declarations
-void initializeComponents();
-void logEvent(const char* event, float lpg, float co, float smoke);
-void checkBatteryLevel();
-void checkForHazards(float lpg, float co, float smoke);
+// Function prototypes
+void readSensorData();
+void sendBatchData();
 
 void setup() {
-    Serial.begin(9600);  // Initialize serial communication at 9600 baud
-    initializeComponents();
-    MQ2_begin(&sensor);  // Start the sensor calibration
+  Serial.begin(115200);
+
+  // Initialize Wi-Fi
+  WiFi.begin(ssid, password);
+  Serial.print("Connecting to Wi-Fi");
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.println("\nConnected to Wi-Fi");
+
+  // Initialize NTP Client
+  timeClient.begin();
 }
 
 void loop() {
-    // Read values from the sensor
-    float lpg = MQ2_readLPG(&sensor);
-    float co = MQ2_readCO(&sensor);
-    float smoke = MQ2_readSmoke(&sensor);
+  unsigned long currentTime = millis();
 
-    // Log the readings
-    logEvent("Gas Readings", lpg, co, smoke);
-    
-    // Check for hazards and handle LEDs and buzzer
-    checkForHazards(lpg, co, smoke);
-    
-    // Check battery level
-    checkBatteryLevel();
-    
-    // Delay before the next reading
-    delay(500);  // Use delay instead of _delay_ms for Arduino
+  // Update time
+  timeClient.update();
+
+  // Read sensor data every 5 seconds
+  if (currentTime - lastReadTime >= readInterval) {
+    readSensorData();
+    lastReadTime = currentTime;
+  }
+
+  // Send data every 30 seconds
+  if (currentTime - lastSendTime >= sendInterval) {
+    sendBatchData();
+    lastSendTime = currentTime;
+  }
 }
 
-// Initialize components
-void initializeComponents() {
-    // Setup LED pins
-    pinMode(GREEN_LED_PIN, OUTPUT);
-    pinMode(RED_LED_PIN, OUTPUT);
-    pinMode(BLUE_LED_PIN, OUTPUT);
-    pinMode(YELLOW_LED_PIN, OUTPUT);
-    pinMode(PURPLE_LED_PIN, OUTPUT);
-    pinMode(BUZZER_PIN, OUTPUT);
-    
-    // Initialize SD card
-    if (!SD.begin(10)) {
-        Serial.println("SD card initialization failed!");
-        while (1);
-    }
-    
-    // Initialize RTC
-    if (!rtc.begin()) {
-        Serial.println("RTC initialization failed!");
-        while (1);
-    }
+void readSensorData() {
+  int gasSensorPin = A0;  // Use appropriate analog pin for the Uno R4 WiFi
+  int sensorValue = analogRead(gasSensorPin);  // Read the raw sensor value from MQ-2
+
+  // Process raw sensor value to get CO, Smoke, LPG levels
+  float voltage = sensorValue * (3.3 / 4095.0); // Adjust ADC resolution if necessary
+  float coLevel = voltage;
+  float smokeLevel = voltage;
+  float lpgLevel = voltage;
+
+  // Get current timestamp in ISO 8601 format
+  char timestamp[25];
+  time_t rawTime = timeClient.getEpochTime();
+  struct tm *timeinfo = gmtime(&rawTime);
+  strftime(timestamp, sizeof(timestamp), "%Y-%m-%dT%H:%M:%S", timeinfo);
+
+  // Limit the array size
+  if (sensorDataArray.size() >= maxReadings) {
+    sensorDataArray.remove(0);  // Remove oldest entry
+  }
+
+  // Create JSON object for the current reading
+  JsonObject sensorData = sensorDataArray.createNestedObject();
+  sensorData["timestamp"] = timestamp;
+  sensorData["coLevel"] = coLevel;
+  sensorData["smokeLevel"] = smokeLevel;
+  sensorData["lpgLevel"] = lpgLevel;
+
+  Serial.println("Sensor data read and stored:");
+  serializeJsonPretty(sensorData, Serial);
+  Serial.println();
 }
 
-// Log event to SD card
-void logEvent(const char* event, float lpg, float co, float smoke) {
-    logFile = SD.open("log.txt", FILE_WRITE);
-    if (logFile) {
-        DateTime now = rtc.now();  // Get current time
-        logFile.print(now.year(), DEC);
-        logFile.print('/');
-        logFile.print(now.month(), DEC);
-        logFile.print('/');
-        logFile.print(now.day(), DEC);
-        logFile.print(" ");
-        logFile.print(now.hour(), DEC);
-        logFile.print(':');
-        logFile.print(now.minute(), DEC);
-        logFile.print(':');
-        logFile.print(now.second(), DEC);
-        logFile.print(" - ");
-        logFile.print(event);
-        logFile.print(": LPG: ");
-        logFile.print(lpg);
-        logFile.print(", CO: ");
-        logFile.print(co);
-        logFile.print(", Smoke: ");
-        logFile.println(smoke);
-        logFile.close();  // Close the file
-    } else {
-        Serial.println("Error opening log file!");
-    }
-}
+void sendBatchData() {
+  if (WiFi.status() == WL_CONNECTED) {
+    WiFiClient wifiClient;
+    HttpClient httpClient(wifiClient, serverAddress, serverPort);
 
-// Check battery level and update LED status
-void checkBatteryLevel() {
-    // Read the battery voltage
-    int sensorValue = analogRead(BATTERY_PIN);
-    // Convert the analog value to voltage (0-5V for Arduino)
-    float voltage = sensorValue * (5.0 / 1023.0);  // Adjust based on your reference voltage
+    // Convert JSON array to string
+    String postData;
+    serializeJson(sensorDataArray, postData);
 
-    // Check if the voltage is below the threshold
-    if (voltage < LOW_BATTERY_THRESHOLD) {
-        digitalWrite(YELLOW_LED_PIN, HIGH);  // Turn on yellow LED for low battery
-    } else {
-        digitalWrite(YELLOW_LED_PIN, LOW);  // Turn off yellow LED if battery is okay
-    }
+    // Print the payload
+    //Serial.println("Sending payload:");
+    //Serial.println(postData);
 
-    // Optional: Print the voltage for debugging
-    Serial.print("Battery Voltage: ");
-    Serial.println(voltage);
-}
+    // Make HTTP POST request
+    httpClient.beginRequest();
+    httpClient.post(serverPath);
+    httpClient.sendHeader("Content-Type", "application/json");
+    httpClient.sendHeader("Content-Length", postData.length());
+    httpClient.beginBody();
+    httpClient.print(postData);
+    httpClient.endRequest();
 
-// Check for hazardous gas levels
-void checkForHazards(float lpg, float co, float smoke) {
-    if (lpg > 100.0) {
-        digitalWrite(RED_LED_PIN, HIGH);
-        digitalWrite(BUZZER_PIN, HIGH);
-    } else {
-        digitalWrite(RED_LED_PIN, LOW);
-        digitalWrite(BUZZER_PIN, LOW);
-    }
-    
-    // Additional checks for CO and smoke
-    if (co > 50.0 || smoke > 200.0) {
-        // Similar logic for CO and smoke
-    }
-    
-    // Show green and blue LEDs if system and battery are okay
-    digitalWrite(GREEN_LED_PIN, HIGH);
-    digitalWrite(BLUE_LED_PIN, HIGH);
+    int statusCode = httpClient.responseStatusCode();
+    String response = httpClient.responseBody();
+
+    Serial.println("Status code: " + String(statusCode));
+    Serial.println("Response: " + response);
+
+    // Close connection
+    httpClient.stop();
+
+    // Clear the sensor data array after sending
+    sensorDataArray.clear();
+  } else {
+    Serial.println("Error: Wi-Fi not connected");
+  }
 }
