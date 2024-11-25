@@ -31,6 +31,9 @@ JsonArray sensorDataArray = sensorDataDoc.to<JsonArray>();  // Initialize JsonAr
 WiFiUDP ntpUDP;
 NTPClient timeClient(ntpUDP, "pool.ntp.org", 3600); // Adjust timezone offset as needed (3600 for GMT+1)
 
+// Global variable to store the MAC address
+char macAddress[18]; // MAC address format: XX:XX:XX:XX:XX:XX
+
 // Function prototypes
 void readSensorData();
 void sendBatchData();
@@ -46,6 +49,16 @@ void setup() {
     Serial.print(".");
   }
   Serial.println("\nConnected to Wi-Fi");
+
+  // Get and store the MAC address
+  uint8_t mac[6];
+  WiFi.macAddress(mac); // Retrieve the MAC address
+
+  // Format the MAC address as a string
+  snprintf(macAddress, sizeof(macAddress), "%02X:%02X:%02X:%02X:%02X:%02X",
+          mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+
+  Serial.println("Device MAC Address: " + String(macAddress));
 
   // Initialize NTP Client
   timeClient.begin();
@@ -94,6 +107,7 @@ void readSensorData() {
   // Create JSON object for the current reading
   JsonObject sensorData = sensorDataArray.createNestedObject();
   sensorData["timestamp"] = timestamp;
+  sensorData["macAddress"] = macAddress;
   sensorData["coLevel"] = coLevel;
   sensorData["smokeLevel"] = smokeLevel;
   sensorData["lpgLevel"] = lpgLevel;
