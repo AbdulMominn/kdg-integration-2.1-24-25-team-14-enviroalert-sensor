@@ -8,11 +8,11 @@
 #include <WiFiUdp.h>
 
 // Wi-Fi credentials
-const char* ssid = "Namek";           // Your Wi-Fi SSID
-const char* password = "The Void";    // Your Wi-Fi Password
+const char* ssid = "demo";           // Your Wi-Fi SSID
+const char* password = "KdG_demo";    // Your Wi-Fi Password
 
 // Server details
-const char* serverAddress = "192.168.0.3";       // Server IP address
+const char* serverAddress = "192.168.242.170";       // Server IP address
 const int serverPort = 8080;                     // Server port
 const char* serverPath = "/api/sensor-data/data"; // API endpoint
 
@@ -37,10 +37,16 @@ char macAddress[18];  // MAC address storage
 WiFiClient wifiClient;                                       // Wi-Fi client
 HttpClient httpClient(wifiClient, serverAddress, serverPort); // HTTP client
 
+// Sensor-related constants
+const int gasSensorPin = A0; // Analog pin connected to the gas sensor
+const float RL = 10.0;       // Load resistor value in kilo-ohms
+float R0 = 10.0;             // Baseline resistance, calibrated in clean air
+
 // Function prototypes
 void printMemoryInfo();
 void readSensorData();
 void sendBatchData();
+float calibrateR0();
 
 void setup() {
   Serial.begin(115200);  // Initialize serial communication at 115200 baud
@@ -59,9 +65,13 @@ void setup() {
   WiFi.macAddress(mac);
   snprintf(macAddress, sizeof(macAddress), "%02X:%02X:%02X:%02X:%02X:%02X",
            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-  // Serial.println("MAC Address: " + String(macAddress)); 
 
   timeClient.begin();  // Initialize the NTP client
+
+  // Calibrate R0 in clean air
+  Serial.println("Calibrating R0 in clean air...");
+  R0 = calibrateR0();
+  Serial.println("R0 Calibration Complete. R0 = " + String(R0));
 }
 
 void loop() {
@@ -75,7 +85,6 @@ void loop() {
     while (WiFi.status() != WL_CONNECTED) {
       delay(500);
     }
-    // Serial.println("Wi-Fi reconnected");
   }
 
   // Read sensor data at specified intervals
@@ -91,15 +100,29 @@ void loop() {
   }
 }
 
-void readSensorData() {
-  int gasSensorPin = A0;                // Analog pin connected to the gas sensor
-  int sensorValue = analogRead(gasSensorPin);  // Read the analog value from the gas sensor
+float calibrateR0() {
+  float val = 0;
+  for (int i = 0; i < 50; i++) {
+    float sensorValue = analogRead(gasSensorPin);
+    float V_RL = sensorValue * (5.0 / 1023.0); // Convert ADC value to voltage
+    float Rs = ((5.0 - V_RL) / V_RL) * RL;     // Calculate Rs
+    val += Rs;
+    delay(500);
+  }
+  val /= 50.0;
+  return val / 9.8; // 9.8 is the typical Rs/R0 ratio in clean air for MQ-2
+}
 
-  // Convert sensor reading to voltage
-  float voltage = sensorValue * (3.3 / 4095.0);  // For 12-bit ADC resolution
-  float coLevel = voltage;     // Placeholder for CO level (custom calculation can be applied)
-  float smokeLevel = voltage;  // Placeholder for smoke level
-  float lpgLevel = voltage;    // Placeholder for LPG level
+void readSensorData() {
+  float sensorValue = analogRead(gasSensorPin);
+  float V_RL = sensorValue * (5.0 / 1023.0); // Convert ADC value to voltage
+  float Rs = ((5.0 - V_RL) / V_RL) * RL;     // Calculate Rs
+  float ratio = Rs / R0;                     // Calculate Rs/R0 ratio
+
+  // Placeholder calculations for gas levels
+  float coLevel = pow(10, (-0.38 * log10(ratio) + 1.20));
+  float smokeLevel = pow(10, (-0.40 * log10(ratio) + 1.30));
+  float lpgLevel = pow(10, (-0.47 * log10(ratio) + 1.35));
 
   char timestamp[25];                      // Buffer to store formatted timestamp
   time_t rawTime = timeClient.getEpochTime();  // Get the current epoch time
@@ -125,9 +148,9 @@ void readSensorData() {
   sensorData["lpgLevel"] = lpgLevel;      // Add LPG level
 
   // Debug: Print the sensor data
-  // Serial.println("Sensor data read:");
-  // serializeJsonPretty(sensorData, Serial);
-  // Serial.println();
+  Serial.println("Sensor data read:");
+  serializeJsonPretty(sensorData, Serial);
+  Serial.println();
   // printMemoryInfo();
 }
 
@@ -173,8 +196,8 @@ void sendBatchData() {
   String response = httpClient.responseBody();
 
   // Debug: Print the response
-  // Serial.println("Status code: " + String(statusCode));
-  // Serial.println("Response: " + response);
+  Serial.println("Status code: " + String(statusCode));
+  Serial.println("Response: " + response);
 
   // Clear the data if the server successfully received it
   if (statusCode == 200 || statusCode == 201) {
@@ -184,17 +207,5 @@ void sendBatchData() {
     Serial.println("Error: Failed to send data. Retaining unsent data.");  // Error handling for failed request
   }
 
-  httpClient.stop();  // Close the HTTP connection
-
-  // Debug: Print memory usage
-  // printMemoryInfo();
-}
-
-void printMemoryInfo() {
-  // Function to print memory usage information
-  // Uncomment the following lines if your board supports free heap memory retrieval
-  // #ifdef ESP32
-  //   Serial.println("Free heap memory: " + String(ESP.getFreeHeap()));
-  // #endif
-  Serial.println("JSON document usage: " + String(sensorDataDoc.memoryUsage()) + "/" + String(sensorDataDoc.capacity()));
+  httpClient.stop();
 }
