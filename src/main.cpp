@@ -8,11 +8,11 @@
 #include <WiFiUdp.h>
 
 // Wi-Fi credentials
-const char* ssid = "demo";           // Your Wi-Fi SSID
-const char* password = "KdG_demo";    // Your Wi-Fi Password
+const char* ssid = "Namek";           // Your Wi-Fi SSID
+const char* password = "The Void";    // Your Wi-Fi Password
 
 // Server details
-const char* serverAddress = "192.168.242.170";       // Server IP address
+const char* serverAddress = "192.168.0.3";       // Server IP address
 const int serverPort = 8080;                     // Server port
 const char* serverPath = "/api/sensor-data/data"; // API endpoint
 
@@ -42,22 +42,44 @@ const int gasSensorPin = A0; // Analog pin connected to the gas sensor
 const float RL = 10.0;       // Load resistor value in kilo-ohms
 float R0 = 10.0;             // Baseline resistance, calibrated in clean air
 
+// LED Pins
+const int RED_LED = 2;     // Red LED for hazards
+const int YELLOW_LED = 3;   // Yellow LED for normal conditions
+const int GREEN_LED = 4;  // Green LED for warnings or Wi-Fi status
+
 // Function prototypes
-void printMemoryInfo();
 void readSensorData();
 void sendBatchData();
 float calibrateR0();
+void updateLEDs(bool hazard, bool wifiConnected);
 
 void setup() {
   Serial.begin(115200);  // Initialize serial communication at 115200 baud
 
+  // Initialize LEDs
+  pinMode(RED_LED, OUTPUT);
+  pinMode(YELLOW_LED, OUTPUT);
+  pinMode(GREEN_LED, OUTPUT);
+
+  // Turn off all LEDs initially
+  digitalWrite(RED_LED, LOW);
+  digitalWrite(YELLOW_LED, LOW);
+  digitalWrite(GREEN_LED, LOW);
+
   // Connect to Wi-Fi network
   WiFi.begin(ssid, password);
   Serial.print("Connecting to Wi-Fi");
+
+  // Blink yellow LED while connecting to Wi-Fi
   while (WiFi.status() != WL_CONNECTED) {
-    delay(500);
-    Serial.print(".");  // Indicate connection progress
+    digitalWrite(YELLOW_LED, HIGH); // Turn on yellow LED
+    delay(250);                     // Wait for 250ms
+    digitalWrite(YELLOW_LED, LOW);  // Turn off yellow LED
+    delay(250);                     // Wait for another 250ms
+    Serial.print(".");              // Indicate connection progress
   }
+
+  digitalWrite(YELLOW_LED, LOW); // Turn off yellow LED once connected
   Serial.println("\nConnected to Wi-Fi");
 
   // Retrieve and format the MAC address
@@ -81,10 +103,17 @@ void loop() {
 
   // Reconnect to Wi-Fi if disconnected
   if (WiFi.status() != WL_CONNECTED) {
-    WiFi.begin(ssid, password);
+    WiFi.begin(ssid, password); // Attempt to reconnect to Wi-Fi
+    Serial.print("Reconnecting to Wi-Fi");
     while (WiFi.status() != WL_CONNECTED) {
-      delay(500);
+      digitalWrite(YELLOW_LED, HIGH); // Turn on yellow LED
+      delay(250);                     // Wait for 250ms
+      digitalWrite(YELLOW_LED, LOW);  // Turn off yellow LED
+      delay(250);                     // Wait for another 250ms
+      Serial.print(".");              // Indicate reconnection progress
     }
+    digitalWrite(YELLOW_LED, LOW); // Turn off yellow LED once reconnected
+    Serial.println("\nReconnected to Wi-Fi");
   }
 
   // Read sensor data at specified intervals
@@ -107,8 +136,11 @@ float calibrateR0() {
     float V_RL = sensorValue * (5.0 / 1023.0); // Convert ADC value to voltage
     float Rs = ((5.0 - V_RL) / V_RL) * RL;     // Calculate Rs
     val += Rs;
+    digitalWrite(GREEN_LED, HIGH);
     delay(500);
+    digitalWrite(GREEN_LED, LOW);
   }
+  digitalWrite(GREEN_LED, LOW);
   val /= 50.0;
   return val / 9.8; // 9.8 is the typical Rs/R0 ratio in clean air for MQ-2
 }
@@ -119,10 +151,16 @@ void readSensorData() {
   float Rs = ((5.0 - V_RL) / V_RL) * RL;     // Calculate Rs
   float ratio = Rs / R0;                     // Calculate Rs/R0 ratio
 
-  // Placeholder calculations for gas levels
+  // Calculations for gas levels
   float coLevel = pow(10, (-0.38 * log10(ratio) + 1.20));
   float smokeLevel = pow(10, (-0.40 * log10(ratio) + 1.30));
   float lpgLevel = pow(10, (-0.47 * log10(ratio) + 1.35));
+
+  // Check for hazards
+  bool hazard = (lpgLevel > 100.0 || coLevel > 50.0 || smokeLevel > 200.0);
+
+  // Update LEDs
+  updateLEDs(hazard, WiFi.status() == WL_CONNECTED);
 
   char timestamp[25];                      // Buffer to store formatted timestamp
   time_t rawTime = timeClient.getEpochTime();  // Get the current epoch time
@@ -208,4 +246,16 @@ void sendBatchData() {
   }
 
   httpClient.stop();
+}
+
+void updateLEDs(bool hazard, bool wifiConnected) {
+  if (hazard) {
+    digitalWrite(RED_LED, HIGH);
+    digitalWrite(GREEN_LED, LOW);
+  } else {
+    digitalWrite(RED_LED, LOW);
+    digitalWrite(GREEN_LED, HIGH);
+  }
+
+  digitalWrite(YELLOW_LED, wifiConnected ? LOW : HIGH); // Yellow LED indicates Wi-Fi status
 }
