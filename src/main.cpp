@@ -8,11 +8,11 @@
 #include <WiFiUdp.h>
 
 // Wi-Fi credentials
-const char* ssid = "Namek";           // Your Wi-Fi SSID
-const char* password = "The Void";    // Your Wi-Fi Password
+const char* ssid = "KdG-iDev";           // Your Wi-Fi SSID //KdG-iDev
+const char* password = "The Void";    // Your Wi-Fi Password 
 
 // Server details
-const char* serverAddress = "192.168.0.3";       // Server IP address
+const char* serverAddress = "10.134.178.164";       // Server IP address //10.134.178.164
 const int serverPort = 8080;                     // Server port
 const char* serverPath = "/api/sensor-data/data"; // API endpoint
 
@@ -44,8 +44,8 @@ float R0 = 10.0;             // Baseline resistance, calibrated in clean air
 
 // LED Pins
 const int RED_LED = 2;     // Red LED for hazards
-const int YELLOW_LED = 3;   // Yellow LED for normal conditions
-const int GREEN_LED = 4;  // Green LED for warnings or Wi-Fi status
+const int YELLOW_LED = 3;  // Yellow LED for normal conditions
+const int GREEN_LED = 4;   // Green LED for warnings or Wi-Fi status
 
 // Function prototypes
 void readSensorData();
@@ -162,8 +162,8 @@ void readSensorData() {
   // Update LEDs
   updateLEDs(hazard, WiFi.status() == WL_CONNECTED);
 
-  char timestamp[25];                      // Buffer to store formatted timestamp
-  time_t rawTime = timeClient.getEpochTime();  // Get the current epoch time
+  char timestamp[25];                         // Buffer to store formatted timestamp
+  time_t rawTime = timeClient.getEpochTime(); // Get the current epoch time
   if (rawTime > 0) {
     struct tm *timeinfo = gmtime(&rawTime);  // Convert epoch time to time structure
     strftime(timestamp, sizeof(timestamp), "%Y-%m-%dT%H:%M:%S", timeinfo);  // Format timestamp
@@ -179,7 +179,10 @@ void readSensorData() {
 
   // Create a new JSON object for the current sensor reading
   JsonObject sensorData = sensorDataArray.createNestedObject();
-  sensorData["macAddress"] = macAddress;  // Add MAC address to the data
+
+  // Create a nested object for the sensor
+  JsonObject sensorObj = sensorData.createNestedObject("sensor");
+  sensorObj["macAddress"] = macAddress;  // Put macAddress inside the sensor object
   sensorData["timestamp"] = timestamp;    // Add timestamp
   sensorData["coLevel"] = coLevel;        // Add CO level
   sensorData["smokeLevel"] = smokeLevel;  // Add smoke level
@@ -212,11 +215,11 @@ void sendBatchData() {
     Serial.println("Error: Serialization failed. Data might be corrupted.");
     // Debug: Print the corrupted data
     // serializeJsonPretty(sensorDataArray, Serial);
-    // printMemoryInfo();
+    // printMemoryInfo(); // Uncomment if you have a memory info function
     return;
   }
 
-  // Debug: Print the payload being sent
+  // Debug: Print the payload being sent (uncomment for debugging)
   // Serial.println("Sending payload:");
   // Serial.println(postData);
 
