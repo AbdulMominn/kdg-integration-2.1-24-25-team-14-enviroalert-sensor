@@ -31,7 +31,11 @@ JsonArray sensorDataArray = sensorDataDoc.to<JsonArray>();  // JSON array to sto
 WiFiUDP ntpUDP;                                      // UDP client for NTP
 NTPClient timeClient(ntpUDP, "pool.ntp.org", 3600);  // NTP client (offset of 3600 seconds for timezone adjustment)
 
-char macAddress[18];  // MAC address storage
+// Predefined MAC Address (Ensure this is a valid and unique MAC address)
+const char predefinedMACAddress[] = "AA:BB:CC:DD:EE:FF"; // Example MAC Address
+
+// Global MAC Address Pointer
+const char* macAddress = predefinedMACAddress; // Assign the predefined MAC address globally
 
 // Global WiFi and HTTP clients
 WiFiClient wifiClient;                                       // Wi-Fi client
@@ -66,6 +70,10 @@ void setup() {
   digitalWrite(YELLOW_LED, LOW);
   digitalWrite(GREEN_LED, LOW);
 
+  // Print the predefined MAC address for verification
+  Serial.print("Using Predetermined MAC Address: ");
+  Serial.println(macAddress);
+
   // Connect to Wi-Fi network
   WiFi.begin(ssid, password);
   Serial.print("Connecting to Wi-Fi");
@@ -81,13 +89,13 @@ void setup() {
 
   digitalWrite(YELLOW_LED, LOW); // Turn off yellow LED once connected
   Serial.println("\nConnected to Wi-Fi");
-
+/*
   // Retrieve and format the MAC address
   uint8_t mac[6];
   WiFi.macAddress(mac);
   snprintf(macAddress, sizeof(macAddress), "%02X:%02X:%02X:%02X:%02X:%02X",
            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-
+*/
   timeClient.begin();  // Initialize the NTP client
 
   // Calibrate R0 in clean air
@@ -182,7 +190,7 @@ void readSensorData() {
 
   // Create a nested object for the sensor
   JsonObject sensorObj = sensorData.createNestedObject("sensor");
-  sensorObj["macAddress"] = macAddress;  // Put macAddress inside the sensor object
+  sensorObj["macAddress"] = macAddress;  // Put predefined MAC address inside the sensor object
   sensorData["timestamp"] = timestamp;    // Add timestamp
   sensorData["coLevel"] = coLevel;        // Add CO level
   sensorData["smokeLevel"] = smokeLevel;  // Add smoke level
@@ -192,7 +200,6 @@ void readSensorData() {
   Serial.println("Sensor data read:");
   serializeJsonPretty(sensorData, Serial);
   Serial.println();
-  // printMemoryInfo();
 }
 
 void sendBatchData() {
